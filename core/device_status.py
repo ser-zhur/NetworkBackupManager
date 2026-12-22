@@ -91,6 +91,8 @@ def summarize(entry, disabled: bool = False, now: datetime | None = None) -> dic
       backends_ok         None / все хранилища без ошибок
       last_error          текст ошибки последней попытки ('' — нет)
       failures            неудачных попыток подряд
+      last_host           адрес последней удачной попытки ('' — не
+                          записан: у устройства один адрес)
       status              ok / warn / fail / none / disabled
     """
     st = entry if isinstance(entry, dict) else {}
@@ -142,6 +144,7 @@ def summarize(entry, disabled: bool = False, now: datetime | None = None) -> dic
         "backends_ok": backends_ok if backends or last_success else None,
         "last_error": last_error,
         "failures": failures,
+        "last_host": str(attempt.get("host") or "") if backup_ok else "",
         "status": "disabled" if disabled else classify(success_age, last_attempt_ok),
     }
 
@@ -152,8 +155,13 @@ def record_attempt(
     error: str = "",
     duration_s: float | None = None,
     at: str | None = None,
+    host: str = "",
 ) -> dict:
-    """Запись устройства с обновлённым attempt (entry не меняется)."""
+    """
+    Запись устройства с обновлённым attempt (entry не меняется).
+    host — адрес, через который прошёл бэкап (у устройства с
+    резервными адресами).
+    """
     entry = dict(entry) if isinstance(entry, dict) else {}
     prev = entry.get("attempt") if isinstance(entry.get("attempt"), dict) else {}
     prev_failures = prev.get("failures") if isinstance(prev.get("failures"), int) else 0
@@ -166,5 +174,7 @@ def record_attempt(
     }
     if duration_s is not None:
         attempt["duration_s"] = round(float(duration_s), 1)
+    if host:
+        attempt["host"] = str(host)
     entry["attempt"] = attempt
     return entry

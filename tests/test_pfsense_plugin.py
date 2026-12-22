@@ -28,7 +28,7 @@ def plugin(monkeypatch):
 
     # Ключ не читаем — подменяем загрузку
     monkeypatch.setattr(
-        module.paramiko.RSAKey, "from_private_key_file",
+        module.paramiko.PKey, "from_path",
         staticmethod(lambda p: object()),
     )
     return module

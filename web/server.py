@@ -106,7 +106,7 @@ from core.version import (
 )
 from core import devices as device_store
 from core import device_status, events, monitoring, notifications, plugin_api
-from core import backup_state, csv_import, settings_backup, tls_store, update_check
+from core import backup_state, csv_import, device_addresses, settings_backup, tls_store, update_check
 from core import context as context_mod
 
 from core.logger import (
@@ -1287,6 +1287,31 @@ def _find_storage_conflict(
     return None
 
 
+def _check_local_folder_free(router: dict, exclude: dict | None = None) -> None:
+    """
+    HTTP 400, если локальная папка бэкапов уже у другого
+    устройства: один git-репозиторий на двоих — бэкапы
+    перезаписывали бы друг друга.
+    """
+    if not plugin_manager:
+        return
+    mine = _path_key(router)
+    for plugin_data in plugin_manager._plugins.values():
+        for other in plugin_data.get("routers", []):
+            if other is exclude or other is router:
+                continue
+            if other.get("backup_path") and _path_key(other) == mine:
+                them = other.get("name") or _device_host(other)
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Папка бэкапов {router['backup_path']} уже "
+                        f"используется устройством «{them}». Укажите "
+                        f"другую папку."
+                    ),
+                )
+
+
 def _check_storage_conflicts(
     device_type: str,
     router: dict,
@@ -1713,6 +1738,9 @@ def _build_device_payload(
         "tags": _safe_router_tags(router),
         "pinned": bool(router.get("pinned")),
         "host": ip_addr,
+        "alt_hosts": device_addresses.parse_alt_hosts(router.get("alt_hosts")),
+        # Адрес последнего удачного бэкапа (если у устройства их несколько)
+        "last_host": health.get("last_host", ""),
         "ssh_key_local": ssh_key_local,
         "ssh_key_path": ssh_key_path,
         "ssh_key_shared": ssh_key_shared,
@@ -1886,6 +1914,7 @@ def _build_device_summary(
         "index": index,
         "name": router.get("name") or "",
         "host": ip_addr,
+        "alt_hosts": device_addresses.parse_alt_hosts(router.get("alt_hosts")),
         "tags": _safe_router_tags(router),
         "pinned": bool(router.get("pinned")),       # пригодится в этапе 4
         "status": status,
@@ -3731,6 +3760,22 @@ def _check_host_and_user(ip: str, username: str) -> None:
         raise HTTPException(status_code=400, detail="Адрес устройства: символы «@» и «/» недопустимы")
 
 
+def _parse_alt_hosts(form, primary: str, username: str) -> list[str]:
+    """Поле «Резервные адреса» → список (без основного адреса)."""
+    hosts = [
+        h for h in device_addresses.parse_alt_hosts(form.get("alt_hosts"))
+        if h.lower() != primary.lower()
+    ]
+    if len(hosts) > device_addresses.MAX_ALT_HOSTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Резервных адресов — не больше {device_addresses.MAX_ALT_HOSTS}",
+        )
+    for host in hosts:
+        _check_host_and_user(host, username)
+    return hosts
+
+
 def _plugin_options(device_type: str, form, previous: dict) -> dict:
     """Поля, объявленные плагином (opt_<поле>), → значения устройства."""
     info = plugin_manager.plugin_info(device_type)
@@ -3758,19 +3803,23 @@ def _build_new_router(form) -> tuple[str, dict]:
     username = form.get("username") or "admin"
     ssh_pass = form.get("ssh_pass") or ""
     private_key = form.get("private_key") or ""
-    backup_path = (form.get("backup_path") or "").strip()
+    # Не задана — папка по названию (или адресу), как в импорте CSV
+    backup_path = (form.get("backup_path") or "").strip() or (
+        "backups/" + csv_import.folder_name(device_name, ip)
+    )
 
     try:
         max_backups = int(form.get("max_backups") or "5")
     except (TypeError, ValueError):
         max_backups = 5
 
-    if not device_type or not ip or not backup_path:
+    if not device_type or not ip:
         raise HTTPException(
             status_code=400,
             detail="Не заполнены обязательные поля",
         )
     _check_host_and_user(ip, username)
+    alt_hosts = _parse_alt_hosts(form, ip, username)
 
     if (
         not plugin_manager
@@ -3819,6 +3868,8 @@ def _build_new_router(form) -> tuple[str, dict]:
 
     if port != 22:
         new_router["port"] = port
+    if alt_hosts:
+        new_router["alt_hosts"] = alt_hosts
     new_router.update(options)
 
     # Название — опционально. Не пишем пустую строку
@@ -3879,6 +3930,7 @@ async def save_router_endpoint(
     routers = plugin_manager._plugins[device_type]["routers"]
 
     with plugin_manager.routers_lock:
+        _check_local_folder_free(new_router)
         _check_storage_conflicts(device_type, new_router)
         routers.append(new_router)
         try:
@@ -3977,12 +4029,11 @@ async def api_ssh_keys(request: Request, user: str = Depends(require_auth)):
         data = await request.json()
     except Exception:
         data = {}
-    device_type = str(data.get("type") or "").strip().lower()
-    info = plugin_manager.plugin_info(device_type) if plugin_manager else None
-    if info is None:
-        return {"ok": False, "message": "Неизвестный тип устройства"}
-    if not info.uses_key:
-        return {"ok": False, "message": f"{info.title}: вход по ключу не поддерживается"}
+    if not isinstance(data, dict):
+        data = {}
+    device_type, error = _key_device_type(data)
+    if error:
+        return error
     try:
         created, path, public = ssh_keys.ensure_key_pair(device_type, str(data.get("name") or ""))
     except ssh_keys.SshKeyError as exc:
@@ -3999,6 +4050,68 @@ async def api_ssh_keys(request: Request, user: str = Depends(require_auth)):
     else:
         message = (f"Ключ {shown} уже есть — новый не создавался. "
                    f"Ниже его открытый ключ.")
+    return {"ok": True, "created": created, "name": path.name,
+            "public_key": public, "message": message}
+
+
+def _key_device_type(data: dict):
+    """(тип, None) или (None, ответ с ошибкой)."""
+    device_type = str(data.get("type") or "").strip().lower()
+    info = plugin_manager.plugin_info(device_type) if plugin_manager else None
+    if info is None:
+        return None, {"ok": False, "message": "Неизвестный тип устройства"}
+    if not info.uses_key:
+        return None, {"ok": False, "message": f"{info.title}: вход по ключу не поддерживается"}
+    return device_type, None
+
+
+@app.post("/api/ssh-keys/import")
+async def api_ssh_keys_import(request: Request, user: str = Depends(require_auth)):
+    """
+    {"type": "mikrotik", "filename": "id_ed25519", "name": "id_rsa.key",
+     "key": "-----BEGIN …"} → сохранить свой закрытый ключ в
+    data/keys/<тип>/ и вернуть его открытый ключ. Имя — имя
+    загруженного файла, если оно подходит, иначе из поля формы.
+    """
+    from core import ssh_keys
+
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    device_type, error = _key_device_type(data)
+    if error:
+        return error
+    text = data.get("key")
+    if not isinstance(text, str):
+        return {"ok": False, "message": "Не передан файл ключа"}
+
+    name = str(data.get("name") or "").strip()
+    filename = str(data.get("filename") or "").strip()
+    try:
+        ssh_keys.key_path(device_type, filename)
+        name = filename
+    except ssh_keys.SshKeyError:
+        pass
+    try:
+        created, path, public = ssh_keys.import_key(
+            device_type, text.encode("utf-8", "replace"), name,
+        )
+    except ssh_keys.SshKeyError as exc:
+        return {"ok": False, "message": str(exc)}
+    except OSError as exc:
+        logging.error("ssh-keys import: %s", exc, exc_info=True)
+        return {"ok": False, "message": "Не удалось записать файл ключа (подробности в журнале)"}
+
+    shown = f"data/keys/{device_type}/{path.name}"
+    if created:
+        logging.info("🔑 Загружен свой ключ %s (запрос от %s)", shown, user)
+        message = (f"✓ Ключ сохранён как {shown}. Если открытого ключа ещё нет "
+                   f"на устройстве — добавьте его, затем сохраните эту форму.")
+    else:
+        message = f"Этот ключ уже есть: {shown}. Ниже его открытый ключ."
     return {"ok": True, "created": created, "name": path.name,
             "public_key": public, "message": message}
 
@@ -5572,6 +5685,7 @@ async def update_router(
             detail="Не заполнены обязательные поля",
         )
     _check_host_and_user(ip, username)
+    alt_hosts = _parse_alt_hosts(form, ip, username)
 
     if (
         not plugin_manager
@@ -5642,6 +5756,8 @@ async def update_router(
     # не попадёт в новый dict, что и требуется.
     if device_name:
         updated_router["name"] = device_name
+    if alt_hosts:
+        updated_router["alt_hosts"] = alt_hosts
 
     if (
         device_type.lower()
@@ -5730,6 +5846,10 @@ async def update_router(
         if "id" in old_router:
             updated_router["id"] = old_router["id"]
 
+        # Только при смене папки: уже общую папку пусть можно
+        # было хотя бы отключить устройство
+        if _path_key(updated_router) != _path_key(old_router):
+            _check_local_folder_free(updated_router, exclude=old_router)
         _check_storage_conflicts(
             device_type, updated_router, exclude=old_router,
         )

@@ -28,10 +28,21 @@
                    border border-gray-200 dark:border-slate-700 transition">
         🔑 Создать пару ключей
     </button>
-    <span class="text-[11px] text-gray-500 dark:text-slate-400">
-        RSA 2048. Закрытый ключ сохранится в программе под именем из поля выше;
-        существующий файл не перезаписывается — для него покажется открытый ключ.
-    </span>
+    <button type="button" data-keyimport-btn data-type="{{ device_type }}"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
+                   bg-white dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700
+                   border border-gray-200 dark:border-slate-700 transition">
+        📂 Загрузить свой ключ
+    </button>
+    <input type="file" data-keyimport-file hidden aria-label="Файл закрытого ключа">
+    <p class="text-[11px] text-gray-500 dark:text-slate-400">
+        «Создать» — новая пара RSA 2048 под именем из поля выше; существующий файл
+        не перезаписывается — для него покажется открытый ключ.
+        «Загрузить» — ваш закрытый ключ RSA, Ed25519 или ECDSA без пароля
+        (например <code class="font-mono">id_ed25519</code>, не <code class="font-mono">.pub</code>);
+        сохранится в <code class="font-mono">data/keys/&lt;тип&gt;/</code> под именем файла.
+        Загружайте по HTTPS или с самого сервера: по HTTP ключ уйдёт по сети открытым текстом.
+    </p>
     <div data-keygen-result hidden
          class="rounded-lg border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-950 p-3 space-y-2">
         <p data-keygen-status class="text-xs"></p>
@@ -70,25 +81,54 @@
         const download = box.querySelector("[data-keygen-download]");
         const actions = box.querySelector("[data-keygen-actions]");
         const input = document.querySelector('input[name="private_key"]');
+        const importBtn = box.querySelector("[data-keyimport-btn]");
+        const importFile = box.querySelector("[data-keyimport-file]");
         let keyName = "";
 
-        btn.addEventListener("click", async () => {
+        function deviceType(button) {
             const sel = document.getElementById("device_type");
-            const type = btn.dataset.type || (sel ? sel.value : "");
-            const name = (input.value || "").trim() || "id_rsa.key";
-            btn.disabled = true;
+            return button.dataset.type || (sel ? sel.value : "");
+        }
+
+        async function post(url, body, button) {
+            button.disabled = true;
             let data;
             try {
-                const res = await fetch("/api/ssh-keys", {
+                const res = await fetch(url, {
                     method: "POST",
                     headers: {"Content-Type": "application/json"},
-                    body: JSON.stringify({type: type, name: name}),
+                    body: JSON.stringify(body),
                 });
                 data = await res.json();
             } catch (e) {
                 data = {ok: false, message: "Нет связи с программой"};
             }
-            btn.disabled = false;
+            button.disabled = false;
+            show(data);
+        }
+
+        btn.addEventListener("click", () => {
+            const name = (input.value || "").trim() || "id_rsa.key";
+            post("/api/ssh-keys", {type: deviceType(btn), name: name}, btn);
+        });
+
+        importBtn.addEventListener("click", () => importFile.click());
+        importFile.addEventListener("change", async () => {
+            const file = importFile.files[0];
+            importFile.value = "";
+            if (!file) return;
+            if (file.size > 16384) {
+                show({ok: false, message: "Файл слишком большой для SSH-ключа"});
+                return;
+            }
+            const text = await file.text();
+            post("/api/ssh-keys/import", {
+                type: deviceType(importBtn), filename: file.name,
+                name: (input.value || "").trim(), key: text,
+            }, importBtn);
+        });
+
+        function show(data) {
             result.hidden = false;
             if (!data.ok) {
                 status.className = "text-xs text-rose-700 dark:text-rose-300";
@@ -101,7 +141,7 @@
             status.textContent = data.message;
             pub.hidden = actions.hidden = false;
             pub.value = data.public_key;
-        });
+        }
 
         download.addEventListener("click", () => {
             const blob = new Blob([pub.value + "\n"], {type: "text/plain"});

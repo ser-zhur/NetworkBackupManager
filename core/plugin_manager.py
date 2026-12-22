@@ -21,6 +21,7 @@ from core import device_status
 from core import events
 from core import plugin_api
 from core.secure_storage import get_secure_storage
+from core import device_addresses, host_keys
 from core.context import (
     PLUGINS_DIR,
     USER_PLUGINS_DIR,
@@ -1059,6 +1060,7 @@ class PluginManager:
         ok: bool,
         error: str = "",
         duration_s: float | None = None,
+        host: str = "",
     ) -> int:
         """
         Исход попытки бэкапа → state.json (attempt): время,
@@ -1073,7 +1075,7 @@ class PluginManager:
                 state = {}
             prev = device_status.summarize(state.get(device_id))
             state[device_id] = device_status.record_attempt(
-                state.get(device_id), ok, error, duration_s,
+                state.get(device_id), ok, error, duration_s, host=host,
             )
             try:
                 save_json(STATE_FILE, state)
@@ -1152,6 +1154,7 @@ class PluginManager:
 
         started = time.monotonic()
         ok, error = False, ""
+        used_host = ""
         try:
             plugin = self._plugins.get(device_type) or {}
             plugin_func = plugin.get("func")
@@ -1173,9 +1176,21 @@ class PluginManager:
             )
             device_store.prepare_key_path(device_type, secure_router)
 
+            hosts = device_addresses.device_hosts(router)
+            if len(hosts) > 1:
+                used_host = hosts[0]
+
             logging.info("🔄 Старт бэкапа: %s", host)
 
-            created_files = plugin_func(secure_router)
+            with host_keys.address_aliases(hosts[0] if hosts else "", hosts[1:]):
+                try:
+                    created_files = plugin_func(secure_router)
+                except Exception as exc:
+                    if len(hosts) < 2 or host_keys.is_host_key_error(exc):
+                        raise
+                    used_host = self._pick_alt_address(plugin, secure_router, hosts, exc)
+                    secure_router["host"] = secure_router["ip"] = host = used_host
+                    created_files = plugin_func(secure_router)
 
             # [] — «нет изменений», успех. Сломавшийся плагин
             # обязан бросить исключение; None — нарушение контракта.
@@ -1224,7 +1239,7 @@ class PluginManager:
             duration = time.monotonic() - started
             try:
                 prev_failures = self.record_attempt(
-                    device_id, ok, error, duration,
+                    device_id, ok, error, duration, host=used_host,
                 )
                 self._emit_backup_event(
                     device_type, original, device_id, ok, error,
@@ -1245,6 +1260,39 @@ class PluginManager:
             "host": host,
             "duration_s": round(duration, 1),
         }
+
+    @staticmethod
+    def _pick_alt_address(plugin: dict, router: dict, hosts: list[str], exc: Exception) -> str:
+        """
+        Бэкап через основной адрес упал. Порт основного отвечает —
+        ошибка не в связи (пароль, команда), её и показываем:
+        резервные адреса не пробуем, чтобы не плодить неудачные
+        входы. Не отвечает — первый резервный адрес, на котором
+        отвечает порт; ни одного — ошибка со списком причин.
+        """
+        info = plugin.get("info")
+        default_port = getattr(info, "default_port", None) or 22
+        try:
+            port = int(router.get("port") or default_port)
+        except (TypeError, ValueError):
+            port = default_port
+
+        primary = hosts[0]
+        why = device_addresses.probe(primary, port)
+        if not why:
+            raise exc
+        chosen, failed = device_addresses.pick_reachable(hosts[1:], port)
+        if chosen is None:
+            reasons = ", ".join(f"{h} — {r}" for h, r in failed)
+            raise RuntimeError(
+                f"{primary}: {exc}; резервные адреса не отвечают на порту {port}: {reasons}"
+            ) from exc
+        skipped = "".join(f", {h} — {r}" for h, r in failed)
+        logging.warning(
+            "🔀 Основной адрес %s недоступен (%s: %s%s). Бэкап через резервный адрес %s",
+            primary, why, exc, skipped, chosen,
+        )
+        return chosen
 
     # =====================================================
     # SERVICE FIELDS (ros_version и т.п.)

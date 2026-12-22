@@ -68,7 +68,8 @@ def backup_pfsense_ssh(router):
     # обрезанный config.xml в рабочем каталоге.
     part_file = local_file + ".part"
 
-    key = paramiko.RSAKey.from_private_key_file(key_path)
+    # RSA, Ed25519 или ECDSA — тип paramiko определяет сам
+    key = paramiko.PKey.from_path(key_path)
     ssh = paramiko.SSHClient()
     # Ключ хоста: запомнить при первом подключении, отказать
     # при изменённом (раньше AutoAddPolicy принимал любой).

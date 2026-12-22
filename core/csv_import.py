@@ -32,6 +32,7 @@ MAX_ROWS = 1000
 COLUMNS = (
     ("type", "Тип устройства: ssh, mikrotik, … или название типа, как в форме добавления. Обязательно"),
     ("ip", "IP-адрес или имя узла. Обязательно"),
+    ("alt_ip", "Резервные адреса через | — если основной не отвечает"),
     ("name", "Название в списке"),
     ("port", "Порт SSH (по умолчанию — порт типа устройства)"),
     ("username", "Логин (по умолчанию — логин типа устройства)"),
@@ -46,6 +47,7 @@ COLUMNS = (
 _ALIASES = {
     "device_type": "type", "тип": "type",
     "host": "ip", "address": "ip", "адрес": "ip", "ip-адрес": "ip",
+    "alt_hosts": "alt_ip", "резервные адреса": "alt_ip", "резерв": "alt_ip",
     "название": "name", "имя": "name",
     "порт": "port",
     "user": "username", "login": "username", "логин": "username",
@@ -155,6 +157,7 @@ def to_form(row: dict, info, storage_defaults: dict) -> dict:
         "device_type": info.type,
         "name": row.get("name", ""),
         "ip": row.get("ip", ""),
+        "alt_hosts": row.get("alt_ip", ""),
         "port": row.get("port") or str(info.default_port),
         "username": row.get("username") or info.default_username,
         "ssh_pass": row.get("password", ""),
@@ -202,8 +205,8 @@ def template_csv(infos) -> str:
         "ssh": {"name": "SW-Core", "ip": "192.0.2.10", "username": "admin",
                 "password": "secret", "tags": "Офис|Ядро",
                 "profile": "cisco_ios"},
-        "mikrotik": {"name": "R-Office", "ip": "192.0.2.1", "key": "id_rsa.key",
-                     "tags": "Офис"},
+        "mikrotik": {"name": "R-Office", "ip": "192.0.2.1", "alt_ip": "198.51.100.1",
+                     "key": "id_rsa.key", "tags": "Офис"},
     }
     types = {i.type for i in infos}
     for t, values in examples.items():

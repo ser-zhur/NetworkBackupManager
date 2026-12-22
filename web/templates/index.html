@@ -198,7 +198,7 @@
                                 <div class="device-wrapper relative group"
                                      data-pinned="{{ '1' if d.pinned else '0' }}"
                                      data-type="{{ d.type }}">
-                                     {% set _search_text = ((d.name or '') ~ ' ' ~ (d.host or '') ~ ' ' ~ ((d.tags or []) | join(' '))) | lower | replace('ё', 'е') %}
+                                     {% set _search_text = ((d.name or '') ~ ' ' ~ (d.host or '') ~ ' ' ~ ((d.alt_hosts or []) | join(' ')) ~ ' ' ~ ((d.tags or []) | join(' '))) | lower | replace('ё', 'е') %}
                                     <button data-device-id="{{ d.id }}"
                                             data-status="{{ d.status }}"
                                             data-type="{{ d.type }}"

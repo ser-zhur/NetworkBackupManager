@@ -19,9 +19,17 @@
                 <h1 class="mt-1 text-2xl md:text-3xl font-bold tracking-tight truncate">
                     {{ d.name or d.host }}
                 </h1>
-                {% if d.name %}
-                <div class="mt-1 font-mono text-sm text-gray-500 dark:text-slate-400 truncate">
-                    {{ d.host }}
+                {% if d.name or d.alt_hosts %}
+                <div class="mt-1 font-mono text-sm text-gray-500 dark:text-slate-400 break-words">
+                    {% if d.name %}{{ d.host }}{% endif %}
+                    {% if d.alt_hosts %}
+                    <span title="Резервные адреса: если основной не отвечает, бэкап идёт через первый ответивший">{% if d.name %}· {% endif %}резерв: {{ d.alt_hosts | join(', ') }}</span>
+                    {% endif %}
+                </div>
+                {% endif %}
+                {% if d.last_host and d.last_host != d.host %}
+                <div class="mt-1 text-xs font-medium text-amber-700 dark:text-amber-400">
+                    Основной адрес не отвечал: последний бэкап — через {{ d.last_host }}
                 </div>
                 {% endif %}
                 {% if d.tags %}

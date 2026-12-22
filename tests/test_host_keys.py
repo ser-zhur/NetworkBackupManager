@@ -119,7 +119,7 @@ def mikrotik(monkeypatch, tmp_path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setattr(
-        module.paramiko.RSAKey, "from_private_key_file",
+        module.paramiko.PKey, "from_path",
         staticmethod(lambda p: paramiko.RSAKey.generate(1024)),
     )
     key = tmp_path / "id.key"

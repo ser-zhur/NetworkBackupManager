@@ -24,6 +24,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
 import threading
 from pathlib import Path
@@ -41,6 +43,28 @@ KNOWN_HOSTS_FILE: Path = DATA_DIR / "known_hosts"
 SSH_EXE_KNOWN_HOSTS_FILE: Path = DATA_DIR / "known_hosts_ssh"
 
 _lock = threading.Lock()
+
+# Резервный адрес устройства → основной (core/device_addresses):
+# ключ хоста у всех адресов одного устройства один, и сверяется
+# он с записью основного адреса. Иначе подменённый сервер на
+# резервном адресе прошёл бы как «новый» (TOFU).
+_aliases: contextvars.ContextVar[dict] = contextvars.ContextVar("nbm_host_aliases", default={})
+
+
+@contextlib.contextmanager
+def address_aliases(primary: str, others: list[str]):
+    """На время бэкапа: ключи адресов others — под записью primary."""
+    token = _aliases.set({h.lower(): primary for h in others if h and h.lower() != primary.lower()})
+    try:
+        yield
+    finally:
+        _aliases.reset(token)
+
+
+def _key_entry(hostname: str, port: int | str = 22) -> str:
+    """Запись known_hosts, по которой сверяется ключ этого адреса."""
+    primary = _aliases.get().get(str(hostname).lower())
+    return _host_entry(primary or hostname, port)
 
 
 def _host_entry(hostname: str, port: int | str = 22) -> str:
@@ -75,7 +99,7 @@ def check_and_remember(
     paramiko.SSHClient): иначе подменённый сервер выдал бы
     себя за устройство, предъявив ключ ECDSA вместо RSA.
     """
-    entry = _host_entry(hostname, port)
+    entry = _key_entry(hostname, port)
     path = KNOWN_HOSTS_FILE
 
     with _lock:
@@ -157,7 +181,7 @@ def prefer_known_key_types(
     предъявило бы ключ другого типа и было бы отклонено.
     """
     with _lock:
-        known = _load(KNOWN_HOSTS_FILE).lookup(_host_entry(hostname, port))
+        known = _load(KNOWN_HOSTS_FILE).lookup(_key_entry(hostname, port))
     if not known:
         return
     options = transport.get_security_options()
@@ -180,19 +204,24 @@ def verify_transport(
     check_and_remember(hostname, port, transport.get_remote_server_key())
 
 
-def ssh_exe_options() -> list[str]:
+def ssh_exe_options(hostname: str | None = None, port: int | str = 22) -> list[str]:
     """
     Опции для системного ssh.exe / scp.exe: запомнить новый
-    ключ, отказать при изменённом.
+    ключ, отказать при изменённом. Резервный адрес устройства
+    сверяется с ключом основного (HostKeyAlias).
     """
     SSH_EXE_KNOWN_HOSTS_FILE.parent.mkdir(parents=True, exist_ok=True)
     path = SSH_EXE_KNOWN_HOSTS_FILE.as_posix()
-    return [
+    options = [
         "-oStrictHostKeyChecking=accept-new",
         # Кавычки: значение UserKnownHostsFile разбивается
         # по пробелам на несколько файлов.
         f'-oUserKnownHostsFile="{path}"',
     ]
+    if hostname and str(hostname).lower() in _aliases.get():
+        # Имя записи — как у основного адреса, с портом: [host]:port
+        options.append(f"-oHostKeyAlias={_key_entry(hostname, port)}")
+    return options
 
 
 # Подстроки в выводе ssh.exe при изменённом/непринятом ключе

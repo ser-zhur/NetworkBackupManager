@@ -301,7 +301,7 @@ def backup_router_ros6(router, local_dir):
     # Ключ хоста: accept-new — запомнить при первом
     # подключении, отказать при изменённом (раньше
     # StrictHostKeyChecking=no принимал любой).
-    host_key_opts = host_keys.ssh_exe_options()
+    host_key_opts = host_keys.ssh_exe_options(host, port)
 
     ssh_base = [
         "ssh", *ssh_verbose,
@@ -502,7 +502,8 @@ def _connect_ros7(
     (системный ssh). Ключ хоста ssh-rsa и старый обмен
     ключами принимает CompatTransport.
     """
-    pkey = paramiko.RSAKey.from_private_key_file(key_path) if key_path else None
+    # RSA, Ed25519 или ECDSA — тип paramiko определяет сам
+    pkey = paramiko.PKey.from_path(key_path) if key_path else None
     if pkey is None and not ssh_password:
         raise paramiko.AuthenticationException("нет ни ключа, ни пароля")
 
