@@ -26,6 +26,14 @@
             </div>
         </a>
 
+        {# Название этого сервера (Настройки → Общие → Этот сервер) #}
+        {% set _inst = instance_settings() %}
+        {% if _inst.name %}
+        <a href="/settings?tab=general#instance" title="Этот сервер: {{ _inst.name }}" data-instance-name
+           class="mr-2 max-w-[16rem] truncate px-2.5 py-1 rounded-lg text-sm font-semibold
+                  bg-brand-600 text-white shadow-sm hover:bg-brand-700 transition">{{ _inst.name }}</a>
+        {% endif %}
+
         {# Режим запуска · планировщик · сводка устройств.
            Счётчики на главной обновляет refreshDeviceRows(). #}
         {% set hi = header_info() %}

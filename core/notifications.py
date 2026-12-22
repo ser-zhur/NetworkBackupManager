@@ -38,6 +38,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import queue
 import threading
@@ -45,7 +46,7 @@ import time
 import uuid
 from datetime import datetime
 
-from core import backup_state, context, events
+from core import backup_state, context, events, instance
 from core.device_status import now_str
 from core.notify_channels import CHANNELS, Message, NotifyError
 
@@ -338,6 +339,11 @@ class Dispatcher:
 
     def send(self, channel: dict, message: Message, retries=RETRY_DELAYS) -> tuple[bool, str]:
         impl = CHANNELS[channel["type"]]
+        # Название сервера — в начале темы: сообщения с разных
+        # серверов не перепутать (core/instance.py)
+        prefix = instance.subject_prefix()
+        if prefix:
+            message = dataclasses.replace(message, subject=prefix + message.subject)
         settings = decrypt_settings(channel)
         error = impl.validate(settings)
         attempts = 0

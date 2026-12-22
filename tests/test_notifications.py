@@ -270,3 +270,99 @@ def test_email(monkeypatch):
     assert msg["Subject"] == "[NBM] Тема" and msg["To"] == "a@example.com, b@example.com"
     assert "Текст" in msg.get_content()
     assert ch.validate({**settings, "port": "0"}) == "Некорректный порт"
+
+
+# ---------------------------------------------------------- настоящий HTTP
+
+@pytest.fixture
+def local_http():
+    """HTTP-сервер на 127.0.0.1: путь → (код, тело); запросы — в got."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    got, replies = [], {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            got.append((self.path, dict(self.headers), json.loads(body)))
+            code, out = replies.get(self.path, (200, b'{"ok": true}'))
+            self.send_response(code)
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}", got, replies
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_telegram_over_http(local_http, monkeypatch):
+    base, got, replies = local_http
+    ch = notify_channels.CHANNELS["telegram"]
+    monkeypatch.setattr(ch, "API", base)
+    ch.send({"bot_token": "123:ABC", "chat_id": "-100500"}, Message("Тема ✓", "текст"))
+    path, headers, payload = got[0]
+    assert path == "/bot123:ABC/sendMessage" and payload["chat_id"] == "-100500"
+    assert payload["text"] == "Тема ✓\n\nтекст"
+    assert headers["Content-Type"].startswith("application/json")
+
+    replies["/bot123:ABC/sendMessage"] = (400, b'{"ok": false, "description": "Bad Request: chat not found"}')
+    with pytest.raises(NotifyError, match="chat not found"):
+        ch.send({"bot_token": "123:ABC", "chat_id": "1"}, Message("s", "t"))
+
+
+def test_webhook_over_http(local_http):
+    base, got, replies = local_http
+    ch = notify_channels.CHANNELS["webhook"]
+    ch.send({"url": base + "/hook", "header_name": "Authorization", "header_value": "Bearer K"},
+            Message("S", "body", events=[ev(events.BACKUP_FAILED, "R1")]))
+    path, headers, payload = got[0]
+    assert path == "/hook" and headers["Authorization"] == "Bearer K"
+    assert payload["text"] == "S\n\nbody" and payload["events"][0]["message"] == "R1"
+
+    replies["/hook"] = (503, b"busy")
+    with pytest.raises(NotifyError, match="HTTP 503 — busy"):
+        ch.send({"url": base + "/hook"}, Message("s", "t"))
+
+
+def test_no_connection_is_clear_error():
+    with pytest.raises(NotifyError, match="нет соединения"):
+        notify_channels.CHANNELS["webhook"].send({"url": "http://127.0.0.1:1/x"}, Message("s", "t"))
+
+
+def test_bad_characters_do_not_leak_secrets():
+    tg = notify_channels.CHANNELS["telegram"]
+    with pytest.raises(NotifyError) as e:
+        tg.send({"bot_token": "12 3:SECRETTOKEN", "chat_id": "1"}, Message("s", "t"))
+    assert "SECRETTOKEN" not in str(e.value) and "недопустимые символы" in str(e.value)
+
+    wh = notify_channels.CHANNELS["webhook"]
+    with pytest.raises(NotifyError) as e:
+        wh.send({"url": "http://127.0.0.1:1/x", "header_name": "Authorization",
+                 "header_value": "Bearer SECRET\nX"}, Message("s", "t"))
+    assert "SECRET" not in str(e.value)
+
+
+@pytest.mark.parametrize("settings, message", [
+    ({"bot_token": "12 3:AB", "chat_id": "1"}, "Токен бота"),
+    ({"bot_token": "123:AB", "chat_id": "1 2"}, "ID чата"),
+])
+def test_telegram_validation(settings, message):
+    assert message in notify_channels.CHANNELS["telegram"].validate(settings)
+    assert notify_channels.CHANNELS["telegram"].validate({"bot_token": "1:A", "chat_id": "@chan"}) == ""
+
+
+@pytest.mark.parametrize("settings, message", [
+    ({"url": "https://h/a b"}, "пробелов"),
+    ({"url": "https://h", "header_name": "X Key", "header_value": "v"}, "Имя заголовка"),
+    ({"url": "https://h", "header_name": "X-Key", "header_value": "a\nb"}, "одна строка"),
+])
+def test_webhook_validation(settings, message):
+    assert message in notify_channels.CHANNELS["webhook"].validate(settings)
+    assert notify_channels.CHANNELS["webhook"].validate(
+        {"url": "https://h/x", "header_name": "X-Api_Key", "header_value": "v"}) == ""

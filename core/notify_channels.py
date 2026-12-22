@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import smtplib
 import ssl
@@ -50,19 +51,28 @@ class Message:
 def _http_post(url: str, payload: dict, headers: dict | None = None) -> tuple[int, bytes]:
     """POST JSON. (код, тело). Подменяется в тестах."""
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=data, method="POST",
-        headers={"Content-Type": "application/json; charset=utf-8",
-                 "User-Agent": f"NetworkBackupManager/{__version__}",
-                 **(headers or {})},
-    )
     try:
+        req = urllib.request.Request(
+            url, data=data, method="POST",
+            headers={"Content-Type": "application/json; charset=utf-8",
+                     "User-Agent": f"NetworkBackupManager/{__version__}",
+                     **(headers or {})},
+        )
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read() or b""
     except urllib.error.URLError as exc:
         raise NotifyError(f"нет соединения: {exc.reason}") from None
+    except (ValueError, http.client.InvalidURL):
+        # InvalidURL / «Invalid header value» — в тексте был бы
+        # сам адрес с токеном или значение заголовка
+        raise NotifyError(
+            "недопустимые символы (пробел, перевод строки) в адресе, "
+            "токене или заголовке"
+        ) from None
+    except http.client.HTTPException as exc:
+        raise NotifyError(f"сервер оборвал ответ: {type(exc).__name__}") from None
     except (TimeoutError, OSError) as exc:
         raise NotifyError(f"нет соединения: {exc}") from None
 
@@ -109,6 +119,16 @@ class TelegramChannel(Channel):
     ]
 
     LIMIT = 4000        # у Telegram 4096 символов на сообщение
+
+    def validate(self, settings: dict) -> str:
+        err = super().validate(settings)
+        if err:
+            return err
+        if any(ch.isspace() for ch in str(settings.get("bot_token") or "").strip()):
+            return "Токен бота не должен содержать пробелов"
+        if any(ch.isspace() for ch in str(settings.get("chat_id") or "").strip()):
+            return "ID чата не должен содержать пробелов"
+        return ""
 
     API = "https://api.telegram.org"
 
@@ -244,6 +264,13 @@ class WebhookChannel(Channel):
         url = str(settings.get("url") or "").strip().lower()
         if not url.startswith(("http://", "https://")):
             return "Адрес должен начинаться с http:// или https://"
+        if any(ch.isspace() for ch in url):
+            return "В адресе не должно быть пробелов"
+        name = str(settings.get("header_name") or "").strip()
+        if name and not all(c.isascii() and (c.isalnum() or c in "-_") for c in name):
+            return "Имя заголовка: латиница, цифры, «-»"
+        if any(c in str(settings.get("header_value") or "") for c in "\r\n\0"):
+            return "Значение заголовка — одна строка"
         return ""
 
     def send(self, settings: dict, message: Message) -> None:

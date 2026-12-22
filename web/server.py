@@ -107,6 +107,7 @@ from core.version import (
 from core import devices as device_store
 from core import device_status, events, monitoring, notifications, plugin_api
 from core import backup_state, csv_import, device_addresses, settings_backup, tls_store, update_check
+from core import instance as instance_mod
 from core import context as context_mod
 
 from core.logger import (
@@ -2110,6 +2111,9 @@ def insecure_connection(request: Request | None) -> bool:
 
 if templates is not None:
     templates.env.globals["header_info"] = _header_info
+    templates.env.globals["instance_settings"] = instance_mod.settings
+    templates.env.globals["instance_css"] = instance_mod.css_vars
+    templates.env.globals["instance_palettes"] = instance_mod.PALETTES
     templates.env.globals["insecure_connection"] = insecure_connection
 
 # =========================================================
@@ -7231,7 +7235,8 @@ def _notifications_context(
             "channel": edit,
             "impl": impl,
             "is_new": persisted is None,
-            "values": {
+            # Не "values": в шаблоне edit.values — метод dict
+            "field_values": {
                 f.name: ("" if f.name in secrets_ else stored.get(f.name, f.default))
                 for f in impl.fields
             },
@@ -7434,6 +7439,8 @@ async def settings_general_save(
 
     tag_rows = _clamp_tag_rows(form.get("tag_rows"))
     update_check_on = form.get("update_check") == "true"
+    instance_name = instance_mod.clean_name(form.get("instance_name"))
+    instance_color = instance_mod.clean_color(form.get("instance_color"))
 
     # Загружаем существующий config, чтобы не потерять retention и пр.
     with context_mod.CONFIG_LOCK:
@@ -7444,6 +7451,15 @@ async def settings_general_save(
         config["max_parallel_backups"] = max_parallel
         config["backup_timeout_seconds"] = timeout
         config["tag_rows"] = tag_rows
+        # Пустое название и цвет по умолчанию в файл не пишем
+        if instance_name:
+            config["instance_name"] = instance_name
+        else:
+            config.pop("instance_name", None)
+        if instance_color != instance_mod.DEFAULT_COLOR:
+            config["instance_color"] = instance_color
+        else:
+            config.pop("instance_color", None)
         if update_check.env_override() is None:      # задано NBM_UPDATE_CHECK — не трогаем
             config["update_check"] = update_check_on
 

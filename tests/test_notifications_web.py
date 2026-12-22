@@ -89,3 +89,62 @@ def test_save_edit_toggle_test_delete(client, tmp_path, monkeypatch):
 def test_unknown_type_rejected(client):
     r = client.post("/settings/notifications/save", data={**FORM, "type": "pigeon"})
     assert r.status_code == 400
+
+
+# Ключи с именами методов dict («values», «update») в Jinja:
+# edit.values / rules.update давали метод, а не значение —
+# форма правки была пустой, «Новая версия» всегда отмечена.
+
+EMAIL = {"type": "email", "id": "", "name": "Почта", "enabled": "on",
+         "f_host": "smtp.example.com", "f_port": "465", "f_security": "ssl",
+         "f_username": "nbm@example.com", "f_password": "MAILSECRET",
+         "f_sender": "nbm@example.com", "f_recipients": "admin@example.com",
+         "errors": "on", "run": "always"}
+
+
+def _input_value(page, name):
+    import re
+    m = re.search(rf'name="{name}"\s+value="([^"]*)"', page)
+    return m.group(1) if m else None
+
+
+def test_new_email_form_has_defaults(client):
+    page = client.get("/settings?tab=notifications&new=email").text
+    assert _input_value(page, "f_port") == "587"
+    assert '<option value="starttls" selected' in page
+
+
+def test_edit_form_shows_saved_email_settings(client, tmp_path):
+    client.post("/settings/notifications/save", data=EMAIL)
+    (ch,) = _stored(tmp_path)
+    page = client.get(f"/settings?tab=notifications&edit={ch['id']}").text
+    assert _input_value(page, "f_host") == "smtp.example.com"
+    assert _input_value(page, "f_port") == "465"
+    assert _input_value(page, "f_username") == "nbm@example.com"
+    assert _input_value(page, "f_sender") == "nbm@example.com"
+    assert _input_value(page, "f_recipients") == "admin@example.com"
+    assert '<option value="ssl" selected' in page
+    assert '<option value="starttls" selected' not in page
+    assert "MAILSECRET" not in page and "задан — оставьте пустым" in page
+
+    # Сохранение формы правки как есть ничего не теряет
+    import re
+    form = dict(re.findall(r'name="(f_\w+)"\s+value="([^"]*)"', page))
+    client.post("/settings/notifications/save",
+                data={**EMAIL, **form, "id": ch["id"], "f_password": "", "f_security": "ssl"})
+    (ch2,) = _stored(tmp_path)
+    assert ch2["settings"] == ch["settings"]
+
+
+def test_update_rule_can_be_turned_off(client, tmp_path):
+    client.post("/settings/notifications/save", data=EMAIL)       # без «update»
+    (ch,) = _stored(tmp_path)
+    assert ch["rules"]["update"] is False
+    edit = client.get(f"/settings?tab=notifications&edit={ch['id']}").text
+    assert 'name="update" checked' not in edit
+    assert "новая версия" not in client.get("/settings?tab=notifications").text
+
+    client.post("/settings/notifications/save", data={**EMAIL, "id": ch["id"], "update": "on"})
+    edit = client.get(f"/settings?tab=notifications&edit={ch['id']}").text
+    assert 'name="update" checked' in edit
+    assert "новая версия" in client.get("/settings?tab=notifications").text

@@ -43,23 +43,24 @@ SOURCES = [
     ROOT / "web" / "server.py",
 ]
 
-# Тот же конфиг, что был в _base_head.html
+# brand — CSS-переменные «R G B»: палитру выбирает сервер
+# (core/instance.py, подставляет _base_head.html), CSS один.
+_BRAND = ",".join(
+    f"{n}:'rgb(var(--brand-{n}) / <alpha-value>)'"
+    for n in (50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950)
+)
 TAILWIND_CONFIG = """
 tailwind.config = {
     darkMode: 'class',
     theme: {
         extend: {
             colors: {
-                brand: {
-                    50:'#eff6ff',100:'#dbeafe',200:'#bfdbfe',300:'#93c5fd',
-                    400:'#60a5fa',500:'#3b82f6',600:'#2563eb',700:'#1d4ed8',
-                    800:'#1e40af',900:'#1e3a8a',950:'#172554',
-                },
+                brand: {%s},
             },
         },
     },
 };
-"""
+""" % _BRAND
 
 CHROME_CANDIDATES = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -171,7 +172,12 @@ def main() -> None:
         "web/server.py. Не править вручную. "
         f"tokens:{tokens_fingerprint(tokens)} */\n"
     )
-    OUTPUT.write_text(header + css, encoding="utf-8", newline="\n")
+    # Палитра по умолчанию — если страница не задала свою
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from core import instance
+    defaults = ":root{" + instance.css_vars(instance.DEFAULT_COLOR) + "}\n"
+    OUTPUT.write_text(header + defaults + css, encoding="utf-8", newline="\n")
     print(
         f"OK: {OUTPUT.relative_to(ROOT)} — {len(css) // 1024} КБ, "
         f"слов-кандидатов: {n_tokens}"

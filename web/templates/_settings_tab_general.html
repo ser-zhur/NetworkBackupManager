@@ -126,6 +126,51 @@
         </div>
     </section>
 
+    {% set _inst = instance_settings(config) %}
+    <section id="instance" class="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-sm p-6 space-y-4">
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-slate-200 flex items-center gap-2">
+            🏷 Этот сервер
+        </h3>
+        <p class="text-xs text-gray-500 dark:text-slate-400 leading-relaxed">
+            Если программа работает на нескольких серверах — дайте каждому своё название и цвет,
+            чтобы не перепутать вкладки браузера и уведомления. Название показывается плашкой в шапке,
+            в начале заголовка вкладки и в теме уведомлений (<code class="font-mono">[Завод] …</code>).
+            Цвет меняет фирменный цвет всего интерфейса: полосу над устройством, кнопки, логотип.
+        </p>
+
+        <div>
+            <label class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1">
+                Название сервера <span class="text-xs text-gray-400 dark:text-slate-500 font-normal">(необязательно)</span>
+            </label>
+            <input type="text" name="instance_name" maxlength="40" value="{{ _inst.name }}"
+                   placeholder="Завод, Офис, ООО «Ромашка»…"
+                   class="w-full md:w-96 rounded-lg px-3 py-2 text-sm
+                          bg-gray-50 dark:bg-slate-950
+                          border border-gray-200 dark:border-slate-800
+                          placeholder-gray-400 dark:placeholder-slate-500
+                          focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition">
+        </div>
+
+        <fieldset>
+            <legend class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-2">Цвет интерфейса</legend>
+            <div class="flex flex-wrap gap-2">
+                {% for key, p in instance_palettes.items() %}
+                <label class="cursor-pointer">
+                    <input type="radio" name="instance_color" value="{{ key }}" class="peer sr-only"
+                           {% if key == _inst.color %}checked{% endif %}>
+                    <span class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm border transition
+                                 border-gray-200 dark:border-slate-700 hover:bg-gray-50 dark:hover:bg-slate-800
+                                 peer-checked:border-gray-900 dark:peer-checked:border-slate-100 peer-checked:font-semibold
+                                 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500">
+                        <span class="w-4 h-4 rounded-full" style="background: rgb({{ p.shades[600] }})"></span>
+                        {{ p.label }}
+                    </span>
+                </label>
+                {% endfor %}
+            </div>
+        </fieldset>
+    </section>
+
     <section id="updates" class="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-sm p-6 space-y-4">
         <h3 class="text-sm font-semibold text-gray-700 dark:text-slate-200 flex items-center gap-2">
             🔄 Обновления

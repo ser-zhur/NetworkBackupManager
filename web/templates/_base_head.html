@@ -19,4 +19,16 @@
    уже после загрузки, и при первом открытии страница какое-то
    время была без стилей. ?v= — сброс кэша после пересборки. #}
 <link rel="stylesheet" href="/static/css/tailwind.css?v={{ static_version }}">
+
+{# Оформление этого сервера (Настройки → Общие → Этот сервер):
+   цвет интерфейса и название в начале заголовка вкладки #}
+{% set _inst = instance_settings() %}
+<style>:root{ {{- instance_css(_inst.color) -}} }</style>
+{% if _inst.name %}
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        document.title = {{ ("[" ~ _inst.name ~ "] ") | tojson }} + document.title;
+    });
+</script>
+{% endif %}
 <link rel="icon" href="/static/favicon.ico?v={{ static_version }}">
