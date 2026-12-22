@@ -120,3 +120,58 @@ def test_save_name_and_color(client, config_file, monkeypatch):
     saved = json.loads(config_file.read_text(encoding="utf-8"))
     assert "instance_name" not in saved and "instance_color" not in saved
     assert "data-instance-name" not in c.get("/").text
+
+
+# ---------------------------------------------------------- NBM_HOST / NBM_PORT
+
+def _general_form(**kw):
+    return {"host": "127.0.0.1", "port": "8080", "max_parallel_backups": "5",
+            "backup_timeout_seconds": "300", "tag_rows": "2", **kw}
+
+
+def test_docker_env_address_is_not_checked_or_overwritten(client, config_file, monkeypatch):
+    """
+    Docker: NBM_HOST=0.0.0.0, а в config.json — адрес другого
+    сервера (например, из копии настроек). Сохранение общих
+    настроек не должно проверять этот адрес внутри контейнера.
+    """
+    s, c = client
+    monkeypatch.setattr(s, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(context, "CONFIG_FILE", config_file)
+    monkeypatch.setenv("NBM_HOST", "0.0.0.0")
+    monkeypatch.setenv("NBM_PORT", "8080")
+    config_file.write_text(json.dumps({"host": "192.0.2.75", "port": 9000}), encoding="utf-8")
+
+    def must_not_check(*a):
+        raise AssertionError("адрес из окружения не проверяется")
+    monkeypatch.setattr(s, "_check_listen_address", must_not_check)
+
+    page = c.get("/settings?tab=general").text
+    assert 'value="0.0.0.0"' in page and "NBM_HOST=0.0.0.0" in page
+    assert 'value="192.0.2.75"' not in page
+
+    # Выключенные поля браузер не отправляет
+    form = _general_form(instance_name="Завод")
+    del form["host"], form["port"]
+    r = c.post("/settings/general/save", data=form, follow_redirects=False)
+    assert "message=saved" in r.headers["location"], r.headers["location"]
+    saved = json.loads(config_file.read_text(encoding="utf-8"))
+    assert saved["host"] == "192.0.2.75" and saved["port"] == 9000      # не тронуты
+    assert saved["instance_name"] == "Завод"
+
+
+def test_without_env_address_is_still_checked(client, config_file, monkeypatch):
+    s, c = client
+    monkeypatch.setattr(s, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(context, "CONFIG_FILE", config_file)
+    monkeypatch.delenv("NBM_HOST", raising=False)
+    monkeypatch.delenv("NBM_PORT", raising=False)
+    config_file.write_text(json.dumps({"host": "127.0.0.1", "port": 8080}), encoding="utf-8")
+    checked = []
+    monkeypatch.setattr(s, "_check_listen_address",
+                        lambda h, p, cur: checked.append((h, p)) or "адрес «192.0.2.75» не принадлежит этому компьютеру")
+
+    page = c.get("/settings?tab=general").text
+    assert "NBM_HOST=" not in page and 'disabled title="Задано' not in page
+    r = c.post("/settings/general/save", data=_general_form(host="192.0.2.75"), follow_redirects=False)
+    assert checked == [("192.0.2.75", 8080)] and "error=" in r.headers["location"]

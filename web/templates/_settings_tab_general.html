@@ -30,8 +30,10 @@
             <div>
                 <label class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1">Host:</label>
                 <input type="text" name="host" required
-                       value="{{ config.get('host', '127.0.0.1') }}"
-                       class="w-full rounded-lg px-3 py-2 text-sm font-mono
+                       value="{{ listen_env.host or config.get('host', '127.0.0.1') }}"
+                       {% if listen_env.host %}disabled title="Задано переменной окружения NBM_HOST"{% endif %}
+                       class="disabled:opacity-60 disabled:cursor-not-allowed
+                              w-full rounded-lg px-3 py-2 text-sm font-mono
                               bg-gray-50 dark:bg-slate-950
                               border border-gray-200 dark:border-slate-800
                               focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition">
@@ -39,8 +41,10 @@
             <div>
                 <label class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-1">Port:</label>
                 <input type="number" name="port" required min="1" max="65535"
-                       value="{{ config.get('port', 8080) }}"
-                       class="w-full rounded-lg px-3 py-2 text-sm font-mono
+                       value="{{ listen_env.port or config.get('port', 8080) }}"
+                       {% if listen_env.port %}disabled title="Задано переменной окружения NBM_PORT"{% endif %}
+                       class="disabled:opacity-60 disabled:cursor-not-allowed
+                              w-full rounded-lg px-3 py-2 text-sm font-mono
                               bg-gray-50 dark:bg-slate-950
                               border border-gray-200 dark:border-slate-800
                               focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition">
@@ -61,6 +65,12 @@
                     text-xs text-amber-800 dark:text-amber-200">
             ⚠ Изменения host / port вступят в силу только после перезапуска службы.
         </div>
+        {% if listen_env.host or listen_env.port %}
+        <p class="text-xs text-gray-500 dark:text-slate-400">
+            {% if listen_env.host %}Адрес задан переменной <code class="font-mono">NBM_HOST={{ listen_env.host }}</code>{% endif %}{% if listen_env.host and listen_env.port %}, порт — {% elif listen_env.port %}Порт задан переменной {% endif %}{% if listen_env.port %}<code class="font-mono">NBM_PORT={{ listen_env.port }}</code>{% endif %}
+            — здесь не меняется{% if listen_env.host == '0.0.0.0' %} (в Docker это нормально: снаружи адрес задаёт проброс порта в docker-compose.yml){% endif %}.
+        </p>
+        {% endif %}
     </section>
 
     <!-- Параметры бэкапов -->

@@ -6616,7 +6616,14 @@ def settings_page(
     }
 
     if tab == "general":
+        from core import settings as nbm_settings
         context["config"] = load_json(CONFIG_FILE, {})
+        # NBM_HOST / NBM_PORT (Docker, systemd) важнее config.json —
+        # в форме их значения, не редактируются
+        context["listen_env"] = {
+            "host": nbm_settings.env("NBM_HOST"),
+            "port": nbm_settings.env("NBM_PORT"),
+        }
         context["update"] = _update_check_context()
 
     elif tab == "scheduler":
@@ -7409,17 +7416,29 @@ async def settings_general_save(
             status_code=303,
         )
 
+    # Заданные переменными окружения адрес и порт форма не
+    # меняет (поля выключены): в config.json остаётся прежнее,
+    # проверять нечего. Иначе в Docker (NBM_HOST=0.0.0.0) адрес
+    # из config.json — например, с другого сервера — проверялся
+    # внутри контейнера и не давал сохранить ничего.
+    host_env = nbm_settings.env("NBM_HOST")
+    port_env = nbm_settings.env("NBM_PORT")
+    current = nbm_settings.web_config()
+
     host = (form.get("host") or "").strip() or "127.0.0.1"
     try:
         port = int(form.get("port") or "8080")
         if not (1 <= port <= 65535):
             raise ValueError()
     except (TypeError, ValueError):
-        return _fail(f"порт — число от 1 до 65535, а не «{form.get('port')}»")
+        if not port_env:
+            return _fail(f"порт — число от 1 до 65535, а не «{form.get('port')}»")
+        port = current[1]
 
-    current = nbm_settings.web_config()
-    if (host, port) != current:
-        error = await run_in_threadpool(_check_listen_address, host, port, current)
+    check_host = current[0] if host_env else host
+    check_port = current[1] if port_env else port
+    if (check_host, check_port) != current:
+        error = await run_in_threadpool(_check_listen_address, check_host, check_port, current)
         if error:
             return _fail(error)
 
@@ -7445,8 +7464,10 @@ async def settings_general_save(
     # Загружаем существующий config, чтобы не потерять retention и пр.
     with context_mod.CONFIG_LOCK:
         config = load_json(CONFIG_FILE, {})
-        config["host"] = host
-        config["port"] = port
+        if not host_env:
+            config["host"] = host
+        if not port_env:
+            config["port"] = port
         config["open_browser"] = open_browser
         config["max_parallel_backups"] = max_parallel
         config["backup_timeout_seconds"] = timeout

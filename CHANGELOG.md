@@ -2,6 +2,12 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — [semver](https://semver.org/lang/ru/): MAJOR — несовместимые изменения данных или поведения, MINOR — новые функции, PATCH — исправления.
 
+## [2.11.1] — 2026-12-22
+
+### Исправлено
+
+- Docker: общие настройки не сохранялись с ошибкой «адрес … не принадлежит этому компьютеру», если в `config.json` остался адрес другого сервера (например, из копии настроек). Адрес и порт, заданные переменными `NBM_HOST` / `NBM_PORT`, теперь показываются в форме без возможности правки, не проверяются и не перезаписывают `config.json`.
+
 ## [2.11.0] — 2026-12-22
 
 ### Добавлено
@@ -310,6 +316,7 @@
 
 Первая версия с единым номером. Бэкап MikroTik (RouterOS 6/7), pfSense и D-Link DGS-1510 по SSH; история версий в git с просмотром изменений; внешние хранилища через rclone с шифрованием 7z; расписание и очистка старых версий; служба Windows и systemd; веб-интерфейс с тегами, избранным, поиском и фильтрами; защита от CSRF, проверка ключей хоста SSH.
 
+[2.11.1]: https://github.com/ser-zhur/NetworkBackupManager/releases/tag/v2.11.1
 [2.11.0]: https://github.com/ser-zhur/NetworkBackupManager/releases/tag/v2.11.0
 [2.10.0]: https://github.com/ser-zhur/NetworkBackupManager/releases/tag/v2.10.0
 [2.9.5]: https://github.com/ser-zhur/NetworkBackupManager/releases/tag/v2.9.5
